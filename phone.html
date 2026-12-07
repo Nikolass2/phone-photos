@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photos: phone ⇄ PC</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #111; color: #eee; }
+  section { padding: 16px; border-bottom: 1px solid #222; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  p.hint { margin: 0; color: #aaa; font-size: 14px; line-height: 1.45; }
+  .item { padding: 12px 12px 20px; border-bottom: 1px solid #222; }
+  .item img, .item video { width: 100%; height: auto; display: block; border-radius: 10px; background: #222; -webkit-touch-callout: default; }
+  .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 13px; color: #999; gap: 10px; }
+  .meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  a.btn { flex: none; color: #fff; background: #0a84ff; text-decoration: none; padding: 7px 12px; border-radius: 8px; font-size: 14px; }
+  .big { display: block; text-align: center; background: #30d158; color: #000; font-weight: 600; font-size: 18px; padding: 16px; border-radius: 14px; margin: 14px 0 10px; cursor: pointer; }
+  .big input { display: none; }
+  .bar { height: 8px; background: #333; border-radius: 4px; overflow: hidden; margin: 10px 0 6px; display: none; }
+  .bar div { height: 100%; width: 0; background: #30d158; transition: width .2s; }
+  #upStatus { font-size: 14px; color: #ccc; min-height: 20px; }
+  #upList { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; color: #8f8; }
+  #upList li.err { color: #f77; }
+</style>
+</head>
+<body>
+<section id="upload">
+  <h1 data-t="upTitle"></h1>
+  <p class="hint" data-t="upHint"></p>
+  <label class="big"><span data-t="upBtn"></span>
+    <input id="pick" type="file" multiple accept="image/*,image/heic,image/heif,video/*">
+  </label>
+  <div class="bar" id="bar"><div></div></div>
+  <div id="upStatus"></div>
+  <ul id="upList"></ul>
+</section>
+<section id="dlHead">
+  <h1 id="title"></h1>
+  <p class="hint" id="dlHint"></p>
+  <div class="big" id="allBtn" style="display:none;background:#0a84ff;color:#fff"></div>
+</section>
+<main id="list"></main>
+<script>
+const items = __ITEMS__;
+const mode = '__MODE__';
+const isAndroid = /Android/i.test(navigator.userAgent);
+const RU = false; // always English
+const T = RU ? {
+  title: 'Фото: телефон ⇄ компьютер',
+  upTitle: 'Отправить на компьютер',
+  upHint: 'Выберите фото — они сохранятся на компьютере в оригинальном качестве. Не блокируйте экран, пока идёт отправка.',
+  upBtn: '📤 Выбрать фото и отправить',
+  files: n => n + ' ' + (n === 1 ? 'файл' : 'файлов') + ' с компьютера',
+  hintIos: 'Фото: <b>нажмите и удерживайте</b> → «Сохранить в Фото». Сохраняется оригинал, без сжатия.<br>Видео и другие файлы: кнопка «Скачать» (попадут в «Файлы» → «Загрузки»).',
+  hintAndroid: 'Нажмите <b>«Скачать все»</b> или «Скачать» у нужного фото. Файлы попадут в «Загрузки» и появятся в Галерее / Google Фото. Оригинал, без сжатия.<br>Если браузер спросит про несколько загрузок — нажмите «Разрешить».',
+  all: '⬇️ Скачать все', dl: 'Скачать', mb: ' МБ', kb: ' КБ',
+  sending: (i, n, name, size) => `Отправка ${i} из ${n}: ${name} (${size})`,
+  failed: name => '✗ ' + name + ' — не отправлено',
+  doneAll: n => `Готово: ${n} шт. на компьютере`,
+  doneSome: (k, n) => `Отправлено ${k} из ${n}`
+} : {
+  title: 'Photos: phone ⇄ PC',
+  upTitle: 'Send to computer',
+  upHint: 'Pick photos — they are saved on the computer in original quality. Keep the screen on while sending.',
+  upBtn: '📤 Choose photos and send',
+  files: n => n + ' ' + (n === 1 ? 'file' : 'files') + ' from the computer',
+  hintIos: 'Photos: <b>touch and hold</b> → “Save to Photos”. The original is saved, no compression.<br>Videos and other files: tap “Download” (they go to Files → Downloads).',
+  hintAndroid: 'Tap <b>“Download all”</b> or “Download” on a photo. Files go to Downloads and show up in Gallery / Google Photos. Original quality, no compression.<br>If the browser asks about multiple downloads, tap “Allow”.',
+  all: '⬇️ Download all', dl: 'Download', mb: ' MB', kb: ' KB',
+  sending: (i, n, name, size) => `Sending ${i} of ${n}: ${name} (${size})`,
+  failed: name => '✗ ' + name + ' — not sent',
+  doneAll: n => `Done: ${n} on the computer`,
+  doneSome: (k, n) => `Sent ${k} of ${n}`
+};
+document.documentElement.lang = RU ? 'ru' : 'en';
+document.title = T.title;
+document.querySelectorAll('[data-t]').forEach(el => { el.textContent = T[el.dataset.t]; });
+document.getElementById('dlHint').innerHTML = isAndroid ? T.hintAndroid : T.hintIos;
+const fmt = b => b > 1048576 ? (b / 1048576).toFixed(1) + T.mb : Math.max(1, Math.round(b / 1024)) + T.kb;
+
+// ---- files from the PC ----
+if (!items.length) {
+  document.getElementById('dlHead').style.display = 'none';
+} else {
+  document.getElementById('title').textContent = T.files(items.length);
+  if (mode === 'send') document.body.insertBefore(document.getElementById('upload'), null); // upload block goes last
+  if (isAndroid) {
+    const all = document.getElementById('allBtn');
+    all.textContent = T.all;
+    all.style.display = 'block';
+    all.onclick = async () => {
+      for (let i = 0; i < items.length; i++) {
+        const a = document.createElement('a'); a.href = 'd/' + i; a.download = items[i].name;
+        document.body.appendChild(a); a.click(); a.remove();
+        await new Promise(r => setTimeout(r, 700));
+      }
+    };
+  }
+}
+const list = document.getElementById('list');
+items.forEach((it, i) => {
+  const box = document.createElement('div'); box.className = 'item';
+  let media;
+  if (it.type.startsWith('image/') && it.type !== 'image/tiff') {
+    media = document.createElement('img'); media.src = 'f/' + i; media.alt = it.name;
+    media.loading = i < 4 ? 'eager' : 'lazy';
+  } else if (it.type.startsWith('video/')) {
+    media = document.createElement('video'); media.src = 'f/' + i; media.controls = true;
+    media.playsInline = true; media.preload = 'metadata';
+  }
+  if (media) box.appendChild(media);
+  const meta = document.createElement('div'); meta.className = 'meta';
+  const name = document.createElement('span'); name.textContent = it.name + ' · ' + fmt(it.size);
+  const a = document.createElement('a'); a.className = 'btn'; a.href = 'd/' + i; a.textContent = T.dl;
+  meta.append(name, a); box.appendChild(meta); list.appendChild(box);
+});
+
+// ---- upload to the PC ----
+const pick = document.getElementById('pick');
+const bar = document.getElementById('bar'), fill = bar.firstElementChild;
+const status = document.getElementById('upStatus'), upList = document.getElementById('upList');
+
+function sendOne(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', 'up?name=' + encodeURIComponent(file.name) + '&t=' + (file.lastModified || 0));
+    xhr.upload.onprogress = e => onProgress(e.loaded);
+    xhr.onload = () => xhr.status === 200 ? resolve(JSON.parse(xhr.responseText).saved) : reject(new Error(xhr.status));
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.send(file);
+  });
+}
+
+pick.onchange = async () => {
+  const files = [...pick.files];
+  if (!files.length) return;
+  pick.disabled = true;
+  const total = files.reduce((s, f) => s + f.size, 0) || 1;
+  let done = 0, ok = 0;
+  bar.style.display = 'block';
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    status.textContent = T.sending(i + 1, files.length, f.name, fmt(f.size));
+    try {
+      const saved = await sendOne(f, loaded => { fill.style.width = ((done + loaded) / total * 100) + '%'; });
+      ok++;
+      const li = document.createElement('li'); li.textContent = '✓ ' + saved; upList.prepend(li);
+    } catch (e) {
+      const li = document.createElement('li'); li.className = 'err'; li.textContent = T.failed(f.name); upList.prepend(li);
+    }
+    done += f.size;
+    fill.style.width = (done / total * 100) + '%';
+  }
+  status.textContent = ok === files.length ? T.doneAll(ok) : T.doneSome(ok, files.length);
+  pick.value = ''; pick.disabled = false;
+};
+</script>
+</body>
+</html>
