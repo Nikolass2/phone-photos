@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Фото: телефон ⇄ ПК</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px "Segoe UI", system-ui, sans-serif; background: #f3f3f3; color: #1a1a1a; }
+  .card { background: #fff; border-radius: 16px; padding: 32px 40px; box-shadow: 0 4px 24px rgba(0,0,0,.08); text-align: center; max-width: 460px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .sub { color: #666; margin: 0 0 20px; }
+  canvas { image-rendering: pixelated; width: 300px; height: 300px; }
+  ol { text-align: left; color: #333; line-height: 1.6; padding-left: 22px; }
+  code { font-size: 13px; color: #555; word-break: break-all; }
+  button { margin-top: 14px; font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+  button:hover { background: #f0f0f0; }
+  .stopped { color: #b00; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <h1 data-t="scan"></h1>
+  <p class="sub" id="sub"></p>
+  <canvas id="qr" width="300" height="300"></canvas>
+  <ol>
+    <li data-t="step1"></li>
+    <li data-t="step2"></li>
+    <li id="step3"></li>
+  </ol>
+  <code id="url"></code>
+  <div id="recv" style="display:none;margin-top:16px;text-align:left">
+    <b id="recvTitle"></b>
+    <ul id="recvList" style="max-height:160px;overflow:auto;margin:6px 0;padding-left:20px;font-size:14px;color:#333"></ul>
+  </div>
+  <button id="open" data-t="open"></button>
+  <button id="stop" data-t="stop"></button>
+  <p style="color:#888;font-size:13px;margin:10px 0 0" data-t="auto"></p>
+</div>
+<script>
+const URL_ = '__URL__';
+const items = __ITEMS__;
+const MODE = '__MODE__';
+const RU = false; // always English
+const T = RU ? {
+  title: 'Фото: телефон ⇄ ПК',
+  scan: 'Наведите камеру телефона на код',
+  step1: 'Телефон (iPhone или Android) в той же Wi-Fi сети, что и компьютер.',
+  step2: 'Откройте Камеру (на Android можно Google Lens), наведите на код и нажмите на ссылку.',
+  stepRecv: 'Нажмите «Выбрать фото и отправить» и выберите фото.',
+  stepSend: 'iPhone: нажмите и удерживайте фото → «Сохранить в Фото». Android: «Скачать все». С этой же страницы можно отправить фото и с телефона на компьютер.',
+  subRecv: 'Приём фото с телефона на компьютер, без сжатия',
+  subSend: (n, mb) => n + ' шт., ' + mb + ' МБ, без сжатия',
+  open: 'Открыть папку с фото с телефона', stop: 'Готово, остановить',
+  auto: 'Сам выключится через 15 минут без активности.',
+  got: 'Получено с телефона: ',
+  stopped: 'Передача остановлена', close: 'Эту вкладку можно закрыть.'
+} : {
+  title: 'Photos: phone ⇄ PC',
+  scan: 'Point your phone camera at the code',
+  step1: 'The phone (iPhone or Android) is on the same Wi-Fi as this computer.',
+  step2: 'Open the Camera (or Google Lens on Android), point it at the code and tap the link.',
+  stepRecv: 'Tap “Choose photos and send” and pick your photos.',
+  stepSend: 'iPhone: touch and hold a photo → “Save to Photos”. Android: “Download all”. The same page also lets you send photos from the phone to the computer.',
+  subRecv: 'Receiving photos from the phone, no compression',
+  subSend: (n, mb) => n + (n === 1 ? ' file, ' : ' files, ') + mb + ' MB, no compression',
+  open: 'Open the folder with received photos', stop: 'Done, stop',
+  auto: 'Stops by itself after 15 minutes of inactivity.',
+  got: 'Received from the phone: ',
+  stopped: 'Transfer stopped', close: 'You can close this tab.'
+};
+document.documentElement.lang = RU ? 'ru' : 'en';
+document.title = T.title;
+document.querySelectorAll('[data-t]').forEach(el => { el.textContent = T[el.dataset.t]; });
+document.getElementById('url').textContent = URL_;
+const total = items.reduce((s, x) => s + x.size, 0);
+if (MODE === 'receive') {
+  document.getElementById('sub').textContent = T.subRecv;
+  document.getElementById('step3').textContent = T.stepRecv;
+} else {
+  const mb = total / 1048576;
+  document.getElementById('sub').textContent = T.subSend(items.length, mb < 0.1 ? '<0.1' : mb.toFixed(1));
+  document.getElementById('step3').textContent = T.stepSend;
+}
+
+// Minimal QR encoder: byte mode, error correction L, versions 1-5 (one block).
+function makeQR(text) {
+  const data = new TextEncoder().encode(text);
+  const cap = [0, 17, 32, 53, 78, 106], tot = [0, 26, 44, 70, 100, 134], ecn = [0, 7, 10, 15, 20, 26];
+  let v = 1; while (v <= 5 && data.length > cap[v]) v++;
+  if (v > 5) throw new Error('URL too long');
+  const dc = tot[v] - ecn[v];
+  const bits = []; const put = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  put(4, 4); put(data.length, 8); data.forEach(b => put(b, 8));
+  put(0, Math.min(4, dc * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const cw = [];
+  for (let i = 0; i < bits.length; i += 8) { let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; cw.push(b); }
+  for (let p = 0; cw.length < dc; p++) cw.push(p % 2 ? 0x11 : 0xEC);
+  const exp = new Array(512), log = new Array(256); let x = 1;
+  for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+  const mul = (a, b) => (a && b) ? exp[log[a] + log[b]] : 0;
+  const n = ecn[v]; let g = [1];
+  for (let i = 0; i < n; i++) {
+    const ng = new Array(g.length + 1).fill(0);
+    for (let j = 0; j < g.length; j++) { ng[j] ^= g[j]; ng[j + 1] ^= mul(g[j], exp[i]); }
+    g = ng;
+  }
+  const rem = cw.concat(new Array(n).fill(0));
+  for (let i = 0; i < dc; i++) { const c = rem[i]; if (c) for (let j = 0; j < g.length; j++) rem[i + j] ^= mul(g[j], c); }
+  const all = cw.concat(rem.slice(dc));
+
+  const size = 17 + 4 * v;
+  const m = [], fn = [];
+  for (let i = 0; i < size; i++) { m.push(new Array(size).fill(0)); fn.push(new Array(size).fill(false)); }
+  const set = (r, c, on) => { m[r][c] = on ? 1 : 0; fn[r][c] = true; };
+  const finder = (r0, c0) => {
+    for (let dr = -1; dr <= 7; dr++) for (let dcl = -1; dcl <= 7; dcl++) {
+      const r = r0 + dr, c = c0 + dcl;
+      if (r < 0 || c < 0 || r >= size || c >= size) continue;
+      const inside = dr >= 0 && dr <= 6 && dcl >= 0 && dcl <= 6;
+      const on = inside && (dr === 0 || dr === 6 || dcl === 0 || dcl === 6 || (dr >= 2 && dr <= 4 && dcl >= 2 && dcl <= 4));
+      set(r, c, on);
+    }
+  };
+  finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+  for (let i = 8; i < size - 8; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  if (v > 1) { const a = size - 7; for (let dr = -2; dr <= 2; dr++) for (let dcl = -2; dcl <= 2; dcl++) set(a + dr, a + dcl, Math.max(Math.abs(dr), Math.abs(dcl)) !== 1); }
+  for (let i = 0; i < 9; i++) { fn[8][i] = true; fn[i][8] = true; }
+  for (let i = 0; i < 8; i++) { fn[8][size - 1 - i] = true; fn[size - 1 - i][8] = true; }
+  set(size - 8, 8, 1);
+
+  const db = []; all.forEach(b => { for (let i = 7; i >= 0; i--) db.push((b >> i) & 1); });
+  let k = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+      const c = right - j, up = ((right + 1) & 2) === 0, r = up ? size - 1 - vert : vert;
+      if (!fn[r][c]) { m[r][c] = k < db.length ? db[k] : 0; k++; }
+    }
+  }
+  const mask = 0;
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!fn[r][c] && (r + c) % 2 === 0) m[r][c] ^= 1;
+  const d = (1 << 3) | mask; let rm = d;
+  for (let i = 0; i < 10; i++) rm = (rm << 1) ^ ((rm >>> 9) * 0x537);
+  const fb = ((d << 10) | rm) ^ 0x5412, gb = i => (fb >>> i) & 1;
+  for (let i = 0; i <= 5; i++) m[i][8] = gb(i);
+  m[7][8] = gb(6); m[8][8] = gb(7); m[8][7] = gb(8);
+  for (let i = 9; i < 15; i++) m[8][14 - i] = gb(i);
+  for (let i = 0; i < 8; i++) m[8][size - 1 - i] = gb(i);
+  for (let i = 8; i < 15; i++) m[size - 15 + i][8] = gb(i);
+  m[size - 8][8] = 1;
+  return m;
+}
+
+const m = makeQR(URL_);
+const cv = document.getElementById('qr'), ctx = cv.getContext('2d');
+const q = m.length + 8, s = cv.width / q;
+ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#000';
+m.forEach((row, r) => row.forEach((on, c) => { if (on) ctx.fillRect(Math.floor((c + 4) * s), Math.floor((r + 4) * s), Math.ceil(s), Math.ceil(s)); }));
+
+function showStopped() {
+  document.getElementById('card').innerHTML = '<h1 class="stopped">' + T.stopped + '</h1><p class="sub">' + T.close + '</p>';
+}
+document.getElementById('stop').onclick = () => { fetch('/stop').finally(showStopped); };
+document.getElementById('open').onclick = () => fetch('/open');
+let busy = false, shown = 0;
+async function poll() {
+  if (busy) return; busy = true;
+  try {
+    const st = await (await fetch('/status', { cache: 'no-store' })).json();
+    if (st.received.length !== shown) {
+      shown = st.received.length;
+      document.getElementById('recv').style.display = 'block';
+      document.getElementById('recvTitle').textContent = T.got + shown;
+      const ul = document.getElementById('recvList'); ul.innerHTML = '';
+      st.received.slice().reverse().forEach(n => { const li = document.createElement('li'); li.textContent = n; ul.appendChild(li); });
+    }
+  } catch (e) { showStopped(); }
+  busy = false;
+}
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
